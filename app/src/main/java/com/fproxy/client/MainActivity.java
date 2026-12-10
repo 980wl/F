@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     private JSONObject measurements = new JSONObject();
     private Button moreApps;
     private TextView nodeCount;
+    private Button expandNodesBtn;
+    private boolean nodesExpanded = false;
     private String oldPhase = "";
     private JSONObject pendingUpdate;
     private JSONObject probe = new JSONObject();
@@ -125,7 +127,7 @@ public class MainActivity extends Activity {
     private class NodeAdapter extends BaseAdapter {
         @Override
         public int getCount() {
-            return items.length();
+            return nodesExpanded ? items.length() : 0;
         }
 
         @Override
@@ -331,7 +333,7 @@ public class MainActivity extends Activity {
         header.setPadding(dp(3f), dp(18f), dp(3f), dp(8f));
 
         LinearLayout titleRow = row();
-        TextView appTitle = text("F", 25, DARK);
+        TextView appTitle = text("F.apk", 25, DARK);
         appTitle.setTypeface(null, Typeface.BOLD);
         titleRow.addView(appTitle);
 
@@ -421,6 +423,14 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 error(e);
             }
+        });
+
+        gap(header, 10);
+        expandNodesBtn = button("展开节点列表", false);
+        header.addView(expandNodesBtn);
+        expandNodesBtn.setOnClickListener(v -> {
+            nodesExpanded = !nodesExpanded;
+            refreshNodeList();
         });
 
         listView.addHeaderView(header, null, false);
@@ -728,6 +738,9 @@ public class MainActivity extends Activity {
             store.reload();
             items = store.nodes();
             nodeCount.setText("节点  " + items.length());
+            if (expandNodesBtn != null) {
+                expandNodesBtn.setText(nodesExpanded ? "收起节点列表" : "展开节点列表（共 " + items.length() + " 个）");
+            }
             adapter.notifyDataSetChanged();
             renderAutoCard();
             renderSubscriptions();

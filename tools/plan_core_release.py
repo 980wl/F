@@ -63,7 +63,7 @@ def libbox_digest(core, settings, token):
     return checksum[1]
 
 
-def plan(repo, token, settings):
+def plan(repo, token, settings, head_sha):
     official = get_json(f"{API}/repos/SagerNet/sing-box/releases/latest", token)
     tag = official["tag_name"]
     if official["draft"] or official["prerelease"] or not tag.startswith("v"):
@@ -75,7 +75,8 @@ def plan(repo, token, settings):
         print("Official latest is older than the local baseline")
         return {}
 
-    app = version(settings["fAppVersionName"])
+    # 版本号跟随内核：发版的 version_name 就是选中的内核版本；改版检测不再比版本号，
+    # 改比当前 HEAD 与已发版的 target commit 是否一致（发版时 --target 记的就是构建 commit）。
     code = int(settings["fAppVersionCode"])
     published = get_json(f"{API}/repos/{repo}/releases/latest", token, allow_missing=True)
     published_core = None
@@ -104,10 +105,10 @@ def plan(repo, token, settings):
         published_code = manifest["version_code"]
         if type(published_code) is not int or published_code < 1:
             raise ValueError("Latest manifest has an invalid version code")
-        app_changed = app > version(published_app)
-        if app < version(published_app):
-            print("Local app version is older than the published app")
-            return {}
+        published_commit = published.get("target_commitish")
+        if head_sha and published_commit:
+            app_changed = head_sha != published_commit
+            print(f"Published release is from {published_commit[:7]}; HEAD is {head_sha[:7]}; app_changed={app_changed}")
         code = max(code, published_code)
 
     # A newer core may not have a matching Android AAR yet. Publish an app
@@ -117,14 +118,15 @@ def plan(repo, token, settings):
             continue
         digest = libbox_digest(core, settings, token)
         if digest:
-            return {"core": core, "libbox_sha256": digest, "version_code": code + 1}
+            return {"core": core, "libbox_sha256": digest, "version_code": code + 1, "app_version": core}
     return {}
 
 
 if __name__ == "__main__":
     properties = Path("gradle.properties").read_text(encoding="utf-8").splitlines()
     settings = dict(line.split("=", 1) for line in properties if line.startswith("f"))
-    outputs = plan(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], settings)
+    outputs = plan(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], settings,
+                   os.environ.get("GITHUB_SHA"))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as target:
         for name, value in outputs.items():
             print(f"{name}={value}", file=target)
