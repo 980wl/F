@@ -45,10 +45,10 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
-def libbox_digest(core, settings):
+def libbox_digest(core, settings, token):
     if core == settings["fCoreVersion"]:
         return settings["fLibboxSha256"]
-    aar_release = get_json(f"{API}/repos/{AAR_REPO}/releases/tags/{core}", allow_missing=True)
+    aar_release = get_json(f"{API}/repos/{AAR_REPO}/releases/tags/{core}", token, allow_missing=True)
     if not aar_release or aar_release["draft"] or aar_release["prerelease"]:
         print(f"Waiting for stable Android libbox {core}")
         return None
@@ -64,7 +64,7 @@ def libbox_digest(core, settings):
 
 
 def plan(repo, token, settings):
-    official = get_json(f"{API}/repos/SagerNet/sing-box/releases/latest")
+    official = get_json(f"{API}/repos/SagerNet/sing-box/releases/latest", token)
     tag = official["tag_name"]
     if official["draft"] or official["prerelease"] or not tag.startswith("v"):
         raise ValueError("Official latest release is not stable")
@@ -115,7 +115,7 @@ def plan(repo, token, settings):
     for core in dict.fromkeys((latest_core, published_core or baseline)):
         if core == published_core and not app_changed:
             continue
-        digest = libbox_digest(core, settings)
+        digest = libbox_digest(core, settings, token)
         if digest:
             return {"core": core, "libbox_sha256": digest, "version_code": code + 1}
     return {}
