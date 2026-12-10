@@ -106,6 +106,70 @@ public class ConfigTest {
   assertEquals("chrome", utls.getString("fingerprint"));
   assertFalse(node.getJSONObject("tls").has("utls"));
  }
+
+ @Test public void winBackupConvertsGroupsAndSkipsBadNodes() throws Exception {
+  JSONObject backup = new JSONObject()
+      .put("format", "SingBox-WIN-Backup-v1")
+      .put("exported_at", "2026-12-09T22:00:00")
+      .put("groups", new JSONArray()
+          .put(new JSONObject()
+              .put("id", "sub_abc")
+              .put("name", "机场订阅")
+              .put("url", "https://example.com/sub")
+              .put("is_subscription", true)
+              .put("updated_at", "2026-12-09T21:00:00")
+              .put("nodes", new JSONArray()
+                  .put(winNode("节点A", "vless", new JSONObject()
+                      .put("type", "vless").put("server", "a.example.com").put("server_port", 443)
+                      .put("uuid", "00000000-0000-0000-0000-000000000001")))
+                  .put(winNode("节点B", "hysteria2", new JSONObject()
+                      .put("type", "hysteria2").put("server", "b.example.com").put("server_port", 8443)
+                      .put("password", "secret")))
+                  .put(new JSONObject().put("name", "坏节点")
+                      .put("outbound", new JSONObject().put("type", "vless")))))
+          .put(new JSONObject()
+              .put("id", "manual_1")
+              .put("name", "手动分组")
+              .put("is_subscription", false)
+              .put("nodes", new JSONArray()
+                  .put(winNode("", "trojan", new JSONObject()
+                      .put("type", "trojan").put("server", "c.example.com").put("server_port", 443)
+                      .put("password", "pw"))))));
+  JSONObject converted = NodeStore.convertWinBackup(backup);
+  assertEquals(1, converted.getInt("skipped"));
+  JSONArray subs = converted.getJSONArray("subscriptions");
+  assertEquals(1, subs.length());
+  assertTrue(subs.getJSONObject(0).getString("id").startsWith("sub:"));
+  assertEquals("机场订阅", subs.getJSONObject(0).getString("name"));
+  assertEquals("https://example.com/sub", subs.getJSONObject(0).getString("url"));
+  assertEquals(0, subs.getJSONObject(0).getInt("updated"));
+  JSONArray nodes = converted.getJSONArray("nodes");
+  assertEquals(3, nodes.length());
+  String subId = subs.getJSONObject(0).getString("id");
+  assertEquals(subId, nodes.getJSONObject(0).optString("source"));
+  assertTrue(nodes.getJSONObject(0).getString("id").startsWith(subId + ":"));
+  assertEquals("节点A", nodes.getJSONObject(0).getJSONObject("config").getString("tag"));
+  assertEquals("a.example.com", nodes.getJSONObject(0).getJSONObject("config").getString("server"));
+  assertEquals("00000000-0000-0000-0000-000000000001", nodes.getJSONObject(0).getJSONObject("config").getString("uuid"));
+  assertEquals("manual", nodes.getJSONObject(2).optString("source"));
+  assertEquals("c.example.com:443", nodes.getJSONObject(2).getJSONObject("config").getString("tag"));
+ }
+
+ @Test(expected = IllegalArgumentException.class)
+ public void winBackupWithoutGroupsRejected() throws Exception {
+  NodeStore.convertWinBackup(new JSONObject().put("format", "SingBox-WIN-Backup-v1"));
+ }
+
+ private static JSONObject winNode(String name, String protocol, JSONObject outbound) throws Exception {
+  return new JSONObject()
+      .put("id", "id-" + name)
+      .put("name", name)
+      .put("protocol", protocol)
+      .put("server", outbound.optString("server"))
+      .put("port", outbound.optInt("server_port"))
+      .put("outbound", outbound);
+ }
+
  @Test public void appUpdateAcceptsSameCoreOnlyWithHigherVersionCode() throws Exception {
   JSONObject release = new JSONObject()
       .put("core_version", "1.14.4").put("version_code", 8)

@@ -1044,7 +1044,10 @@ public class MainActivity extends Activity {
                         out.write(buf, 0, read);
                     }
                     int count = store.restoreMerge(out.toString("UTF-8"));
-                    return "已合并恢复 " + count + " 个节点";
+                    int skipped = store.lastRestoreSkipped();
+                    return skipped > 0
+                            ? "已合并恢复 " + count + " 个节点，已跳过 " + skipped + " 个格式损坏的节点"
+                            : "已合并恢复 " + count + " 个节点";
                 }
             });
         }

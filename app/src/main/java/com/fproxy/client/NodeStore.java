@@ -17,6 +17,13 @@ public class NodeStore {
     private JSONObject data;
     private final AtomicFile file;
 
+    /** 最近一次恢复备份时跳过的坏节点数（WIN 备份才有；F 备份为 0）。 */
+    private int lastRestoreSkipped;
+
+    public synchronized int lastRestoreSkipped() {
+        return lastRestoreSkipped;
+    }
+
     public NodeStore(Context context) throws Exception {
         this.file = new AtomicFile(new File(context.getFilesDir(), "nodes-v1.json"));
         try {
@@ -227,6 +234,9 @@ public class NodeStore {
             throw new IllegalArgumentException("备份超过 8MB");
         }
         JSONObject wrapper = new JSONObject(rawJson);
+        if ("SingBox-WIN-Backup-v1".equals(wrapper.optString("format"))) {
+            return restoreWinBackup(wrapper);
+        }
         if (!"F-SingBox".equals(wrapper.optString("app")) || wrapper.optInt("format") != 1) {
             throw new IllegalArgumentException("这不是 F 的备份文件");
         }
@@ -290,6 +300,121 @@ public class NodeStore {
         try {
             this.data = nextData;
             save();
+            lastRestoreSkipped = 0;
+            return addedNodes;
+        } catch (Exception e) {
+            this.data = oldData;
+            throw e;
+        }
+    }
+
+    /**
+     * 把 SingBox-WIN 明文备份（SingBox-WIN-Backup-v1）转成 F 的内部形状：
+     * {"subscriptions": [...], "nodes": [...], "skipped": N}。
+     * 带订阅地址的分组变成 F 的订阅，手动分组的节点按手动节点导入；
+     * 节点取 outbound 原样作配置，名字写进 tag；坏节点跳过并计数。
+     * 纯 JSON 转换，不碰磁盘，可单测。
+     */
+    static JSONObject convertWinBackup(JSONObject wrapper) throws Exception {
+        JSONArray groups = wrapper.optJSONArray("groups");
+        if (groups == null) {
+            throw new IllegalArgumentException("不是有效的 SingBox-WIN 备份格式");
+        }
+        JSONArray outSubs = new JSONArray();
+        JSONArray outNodes = new JSONArray();
+        Set<String> subIds = new HashSet<>();
+        int skipped = 0;
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject grp = groups.optJSONObject(i);
+            if (grp == null || grp.optJSONArray("nodes") == null) {
+                continue;
+            }
+            String url = grp.optString("url", "");
+            String source;
+            if (grp.optBoolean("is_subscription", false) && url.startsWith("https://")) {
+                String subId = "sub:" + hex(url).substring(0, 24);
+                source = subId;
+                if (subIds.add(subId)) {
+                    String name = grp.optString("name", "").trim();
+                    outSubs.put(new JSONObject()
+                            .put("id", subId)
+                            .put("name", name.isEmpty() ? "订阅" : name)
+                            .put("url", url)
+                            .put("updated", 0));
+                }
+            } else {
+                source = "manual";
+            }
+            JSONArray wnodes = grp.getJSONArray("nodes");
+            for (int j = 0; j < wnodes.length(); j++) {
+                JSONObject wn = wnodes.optJSONObject(j);
+                JSONObject ob = wn == null ? null : wn.optJSONObject("outbound");
+                if (ob == null) {
+                    skipped++;
+                    continue;
+                }
+                String server = ob.optString("server", "").trim();
+                int port = ob.optInt("server_port", 0);
+                if (server.isEmpty() || port < 1 || port > 65535) {
+                    skipped++;
+                    continue;
+                }
+                JSONObject config = new JSONObject(ob.toString());
+                String name = wn.optString("name", "").trim();
+                config.put("tag", name.isEmpty() ? server + ":" + port : name);
+                outNodes.put(new JSONObject()
+                        .put("id", source + ":" + NodeParser.fingerprint(config))
+                        .put("source", source)
+                        .put("config", config));
+            }
+        }
+        return new JSONObject()
+                .put("subscriptions", outSubs)
+                .put("nodes", outNodes)
+                .put("skipped", skipped);
+    }
+
+    /** 合并恢复 SingBox-WIN 明文备份：只加新订阅/新节点，已有的跳过。 */
+    private int restoreWinBackup(JSONObject wrapper) throws Exception {
+        JSONObject converted = convertWinBackup(wrapper);
+        JSONArray inSubs = converted.getJSONArray("subscriptions");
+        JSONArray inNodes = converted.getJSONArray("nodes");
+        if (inSubs.length() > 300 || inNodes.length() > 2000) {
+            throw new IllegalArgumentException("备份记录过多");
+        }
+        JSONObject nextData = new JSONObject(data.toString());
+        JSONArray curNodes = nextData.getJSONArray("nodes");
+        JSONArray curSubs = nextData.getJSONArray("subscriptions");
+        Set<String> nodeIds = new HashSet<>();
+        Set<String> subIds = new HashSet<>();
+        for (int i = 0; i < curNodes.length(); i++) {
+            nodeIds.add(curNodes.getJSONObject(i).getString("id"));
+        }
+        for (int i = 0; i < curSubs.length(); i++) {
+            subIds.add(curSubs.getJSONObject(i).getString("id"));
+        }
+        for (int i = 0; i < inSubs.length(); i++) {
+            JSONObject s = inSubs.getJSONObject(i);
+            if (subIds.add(s.getString("id"))) {
+                curSubs.put(new JSONObject(s.toString()));
+            }
+        }
+        int addedNodes = 0;
+        for (int i = 0; i < inNodes.length(); i++) {
+            JSONObject n = inNodes.getJSONObject(i);
+            if (nodeIds.add(n.getString("id"))) {
+                curNodes.put(new JSONObject(n.toString()));
+                addedNodes++;
+            }
+        }
+        if (nextData.optString("selected").trim().isEmpty() && curNodes.length() > 0) {
+            nextData.put("selected", curNodes.getJSONObject(0).getString("id"));
+        }
+        JSONObject oldData = this.data;
+        try {
+            this.data = nextData;
+            save();
+            lastRestoreSkipped = converted.getInt("skipped");
             return addedNodes;
         } catch (Exception e) {
             this.data = oldData;
