@@ -18,6 +18,7 @@ import io.nekohasekai.libbox.StringIterator;
 import io.nekohasekai.libbox.SystemProxyStatus;
 import io.nekohasekai.libbox.TunOptions;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -229,10 +230,19 @@ public class FVpnService extends VpnService implements CommandServerHandler {
                 }
 
                 stage = "载入中国大陆分流规则";
-                JSONObject selectedNode = store.selectedConfig();
                 String geoipPath = RuleResources.mainland(this);
                 String geositePath = RuleResources.geositeCn(this);
-                String config = SingConfig.mainlandSplit(selectedNode, geoipPath, geositePath);
+                String config;
+                if (store.isAuto()) {
+                    List<JSONObject> configs = store.allConfigs();
+                    if (configs.isEmpty()) {
+                        throw new IllegalStateException("请先导入并选择节点");
+                    }
+                    config = SingConfig.mainlandSplitAuto(configs, geoipPath, geositePath);
+                } else {
+                    JSONObject selectedNode = store.selectedConfig();
+                    config = SingConfig.mainlandSplit(selectedNode, geoipPath, geositePath);
+                }
 
                 stage = "验证节点配置";
                 Libbox.checkConfig(config);

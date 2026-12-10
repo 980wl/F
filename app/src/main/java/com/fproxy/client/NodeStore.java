@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -299,6 +300,23 @@ public class NodeStore {
     public synchronized void select(String id) throws Exception {
         data.put("selected", id);
         save();
+    }
+
+    /** 选中值取此常量时表示“自动最快”模式：全部节点组成 urltest 组。 */
+    public static final String AUTO_ID = "auto";
+
+    public synchronized boolean isAuto() {
+        return AUTO_ID.equals(data.optString("selected", ""));
+    }
+
+    /** 全部节点的配置（按列表顺序），供自动最快模式组 urltest 用。 */
+    public synchronized List<JSONObject> allConfigs() throws Exception {
+        JSONArray nodes = data.getJSONArray("nodes");
+        List<JSONObject> configs = new ArrayList<>();
+        for (int i = 0; i < nodes.length(); i++) {
+            configs.add(nodes.getJSONObject(i).getJSONObject("config"));
+        }
+        return configs;
     }
 
     /**

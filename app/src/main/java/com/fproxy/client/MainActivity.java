@@ -65,6 +65,9 @@ public class MainActivity extends Activity {
     private final ExecutorService pollExecutor = Executors.newSingleThreadExecutor();
 
     private TextView detail;
+    private LinearLayout autoCard;
+    private TextView autoSubView;
+    private TextView autoTitleView;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private JSONArray items = new JSONArray();
     private TextView logs;
@@ -397,6 +400,29 @@ public class MainActivity extends Activity {
 
         probeInfo = text("测速显示 HTTPS 真连接耗时（ms），不是 TCP ping。", 11, MUTED);
         header.addView(probeInfo);
+
+        gap(header, 10);
+        autoCard = vertical();
+        autoCard.setPadding(dp(12f), dp(12f), dp(12f), dp(10f));
+        autoTitleView = text("○  自动最快", 15, DARK);
+        autoTitleView.setTypeface(null, Typeface.BOLD);
+        autoCard.addView(autoTitleView);
+        autoSubView = text("全部节点一起测速，自动用延迟最低的，故障自动切换", 11, MUTED);
+        autoCard.addView(autoSubView);
+        header.addView(autoCard);
+        autoCard.setOnClickListener(v -> {
+            if (RunState.active(vpn)) {
+                detail.setText("请先断开连接，再切换节点。");
+                return;
+            }
+            try {
+                store.select(NodeStore.AUTO_ID);
+                refreshNodeList();
+            } catch (Exception e) {
+                error(e);
+            }
+        });
+
         listView.addHeaderView(header, null, false);
 
         LinearLayout footer = vertical();
@@ -669,7 +695,7 @@ public class MainActivity extends Activity {
         status.setText(RunState.label(vpn));
         String phase = vpn.optString("phase");
         toggle.setEnabled(!"stopping".equals(phase));
-        toggle.setText(RunState.active(vpn) ? "断开连接" : "连接所选节点");
+        toggle.setText(RunState.active(vpn) ? "断开连接" : (store != null && store.isAuto() ? "连接（自动最快）" : "连接所选节点"));
 
         long nextProbeUpdated = nextProbe.optLong("updated");
         boolean probeChanged = (testing != isProbeRunning) || (probeVersion != nextProbeUpdated);
@@ -703,10 +729,26 @@ public class MainActivity extends Activity {
             items = store.nodes();
             nodeCount.setText("节点  " + items.length());
             adapter.notifyDataSetChanged();
+            renderAutoCard();
             renderSubscriptions();
         } catch (Exception e) {
             error(e);
         }
+    }
+
+    private void renderAutoCard() {
+        if (autoCard == null || store == null) {
+            return;
+        }
+        boolean isAuto = store.isAuto();
+        GradientDrawable cardBg = bg(isAuto ? 0xfffff3f3 : 0xffffffff, 12);
+        if (isAuto) {
+            cardBg.setStroke(dp(1f), RED);
+        }
+        autoCard.setBackground(cardBg);
+        autoTitleView.setText((isAuto ? "●  " : "○  ") + "自动最快");
+        autoTitleView.setTextColor(isAuto ? RED : DARK);
+        autoSubView.setText("全部节点一起测速，自动用延迟最低的，故障自动切换（共 " + items.length() + " 个节点）");
     }
 
     private void renderAppPolicy() {
@@ -892,7 +934,7 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            if (store.selectedConfig() == null) {
+            if (!store.isAuto() && store.selectedConfig() == null) {
                 message("请先导入并选择节点");
                 return;
             }

@@ -1,4 +1,5 @@
 package com.fproxy.client;
+import java.util.List;
 import org.junit.Test;
 import org.json.*;
 import static org.junit.Assert.*;
@@ -61,6 +62,49 @@ public class ConfigTest {
   assertEquals("F-PROXY",root.getJSONObject("route").getString("final"));
   assertEquals("F-PROXY",root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("detour"));
   assertEquals("bootstrap",root.getJSONObject("route").getString("default_domain_resolver"));
+ }
+
+ @Test public void autoGroupBuildsUrltestWithAllNodes() throws Exception {
+  List<JSONObject> nodes = List.of(
+      NodeParser.fromUri("hy2://pass@127.0.0.1:443"),
+      NodeParser.fromUri("vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls"));
+  JSONObject root = new JSONObject(SingConfig.mainlandSplitAuto(nodes, "/test/geoip-cn.srs"));
+  JSONArray outbounds = root.getJSONArray("outbounds");
+  assertEquals(4, outbounds.length());
+  assertEquals("F-NODE-1", outbounds.getJSONObject(0).getString("tag"));
+  assertEquals("127.0.0.1", outbounds.getJSONObject(0).getString("server"));
+  assertEquals("F-NODE-2", outbounds.getJSONObject(1).getString("tag"));
+  assertEquals("example.com", outbounds.getJSONObject(1).getString("server"));
+  JSONObject group = outbounds.getJSONObject(2);
+  assertEquals("urltest", group.getString("type"));
+  assertEquals("F-PROXY", group.getString("tag"));
+  assertEquals("https://www.gstatic.com/generate_204", group.getString("url"));
+  assertEquals("3m", group.getString("interval"));
+  assertEquals(50, group.getInt("tolerance"));
+  JSONArray members = group.getJSONArray("outbounds");
+  assertEquals(2, members.length());
+  assertEquals("F-NODE-1", members.getString(0));
+  assertEquals("F-NODE-2", members.getString(1));
+  assertEquals("F-DIRECT", outbounds.getJSONObject(3).getString("tag"));
+  assertEquals("F-PROXY", root.getJSONObject("route").getString("final"));
+  assertEquals("F-PROXY", root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0).getString("detour"));
+ }
+
+ @Test(expected = IllegalArgumentException.class)
+ public void autoGroupRejectsEmptyNodes() throws Exception {
+  SingConfig.globalAuto(List.of());
+ }
+
+ @Test public void autoGroupRepairsRealityPerMember() throws Exception {
+  JSONObject node = NodeParser.fromUri(REALITY_LINK);
+  node.getJSONObject("tls").remove("utls");
+  JSONObject root = new JSONObject(SingConfig.globalAuto(List.of(node)));
+  JSONObject member = root.getJSONArray("outbounds").getJSONObject(0);
+  assertEquals("F-NODE-1", member.getString("tag"));
+  JSONObject utls = member.getJSONObject("tls").getJSONObject("utls");
+  assertTrue(utls.getBoolean("enabled"));
+  assertEquals("chrome", utls.getString("fingerprint"));
+  assertFalse(node.getJSONObject("tls").has("utls"));
  }
  @Test public void appUpdateAcceptsSameCoreOnlyWithHigherVersionCode() throws Exception {
   JSONObject release = new JSONObject()
