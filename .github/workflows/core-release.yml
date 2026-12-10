@@ -49,11 +49,12 @@ jobs:
           CORE: ${{ steps.plan.outputs.core }}
           LIBBOX_SHA256: ${{ steps.plan.outputs.libbox_sha256 }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+          APP_VERSION: ${{ steps.plan.outputs.app_version }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleRelease testDebugUnitTest lintRelease \
             "-PfCoreVersion=$CORE" "-PfLibboxSha256=$LIBBOX_SHA256" \
-            "-PfAppVersionCode=$VERSION_CODE" \
+            "-PfAppVersionCode=$VERSION_CODE" "-PfAppVersionName=$APP_VERSION" \
             "-PfUpdateManifest=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/f-updates.json"
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.core != ''
@@ -100,9 +101,9 @@ jobs:
           fi
           "$bt/apksigner" sign --ks "$keystore" --ks-key-alias "$F_KEY_ALIAS" \
             --ks-pass env:F_STORE_PASSWORD --key-pass env:F_KEY_PASSWORD \
-            --out release/F-SingBox.apk release/app-universal-release-unsigned.apk
+            --out release/F.apk release/app-universal-release-unsigned.apk
           export ANDROID_BUILD_TOOLS="$bt"
-          bash tools/verify_core_apk.sh release/F-SingBox.apk "$CORE" "$VERSION_CODE"
+          bash tools/verify_core_apk.sh release/F.apk "$CORE" "$VERSION_CODE"
       - name: Publish the APK and update manifest together
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,8 +112,8 @@ jobs:
           app_version=$(cat release/version-name.txt)
           tag="f-core-$CORE-app-$app_version"
           python3 tools/release_manifest.py \
-            --apk release/F-SingBox.apk \
-            --apk-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/F-SingBox.apk" \
+            --apk release/F.apk \
+            --apk-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/F.apk" \
             --core-version "$CORE" --version-code "$VERSION_CODE" \
             --version "$app_version" --output release/f-updates.json
           if gh release view "$tag" --json isDraft --jq .isDraft > release/draft.txt; then
@@ -122,7 +123,7 @@ jobs:
               --title "F $app_version · sing-box $CORE" \
               --notes "Android libbox $CORE (SHA-256: $LIBBOX_SHA256)."
           fi
-          gh release upload "$tag" release/F-SingBox.apk release/f-updates.json --clobber
+          gh release upload "$tag" release/F.apk release/f-updates.json --clobber
           gh release edit "$tag" --target "$GITHUB_SHA" --draft=false --latest
           printf '更新清单 https://github.com/%s/releases/latest/download/f-updates.json\n' \
             "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
@@ -134,8 +135,8 @@ jobs:
           n=0
           for old in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
             n=$((n + 1)); if [ "$n" -le 3 ]; then continue; fi
-            if gh release view "$old" --json assets --jq -e '.assets[] | select(.name=="F-SingBox.apk")' >/dev/null; then
-              gh release delete-asset "$old" F-SingBox.apk --yes
-              echo "Removed F-SingBox.apk from $old"
+            if gh release view "$old" --json assets --jq -e '.assets[] | select(.name=="F.apk")' >/dev/null; then
+              gh release delete-asset "$old" F.apk --yes
+              echo "Removed F.apk from $old"
             fi
           done
