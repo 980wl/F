@@ -32,6 +32,24 @@ retry() {
   return 1
 }
 
+# AGP 会挑 $ANDROID_HOME/ndk 下版本最高的目录当 NDK；setup-android 装
+# ndk;28.0.13004108 时若只留下一个没有 source.properties 的空壳目录，
+# stripReleaseDebugSymbols 会直接失败（2026-12-11 run #83 实测：libbox
+# 编译本身成功，死在这一步）。先清掉这种空壳，FindSDK 和 AGP 就都会用
+# 完整安装的 NDK（上游的固定版本装好了就用它，没装好就用 runner 预装的）。
+if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+  for ndk_dir in "$ANDROID_HOME"/ndk/*/; do
+    [ -d "$ndk_dir" ] || continue
+    if [ -f "$ndk_dir/source.properties" ]; then
+      echo "NDK OK: $ndk_dir"
+    else
+      echo "Removing incomplete NDK stub: $ndk_dir"
+      rm -rf "$ndk_dir"
+    fi
+  done
+fi
+echo "ANDROID_HOME=${ANDROID_HOME:-} ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+
 retry git clone --depth 1 --branch "v$core" \
   https://github.com/SagerNet/sing-box "$work/sing-box"
 cd "$work/sing-box"
