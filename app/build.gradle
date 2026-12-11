@@ -37,6 +37,13 @@ android {
     namespace 'com.fproxy.client'
     compileSdk 35
     buildToolsVersion "35.0.0"
+    // 钉住 AGP 用的 NDK（只影响 strip 等打包步骤，libbox 本体由 CI 用上游
+    // 固定的 28.0.13004108 编译）。不钉时 AGP 8.7.3 挑中
+    // ndk/28.0.13004108 却读不了它的 source.properties，stripReleaseDebugSymbols
+    // 直接 CXX1101 失败（2026-12-11 run #83/#84 实测，文件明明存在）。
+    // 27.3.13750724 是 runner 预装的默认 NDK（ANDROID_NDK_HOME），
+    // 镜像里没有时 AGP 会自动下载这一版。
+    ndkVersion '27.3.13750724'
     defaultConfig {
         applicationId 'F.apk'
         testInstrumentationRunner 'com.fproxy.client.SmokeInstrumentation'

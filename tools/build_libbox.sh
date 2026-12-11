@@ -49,6 +49,13 @@ if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
   done
 fi
 echo "ANDROID_HOME=${ANDROID_HOME:-} ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+# 留个证据：AGP 曾报这个目录没有 source.properties（文件其实在），
+# 把内容打进日志，下次再出问题能直接看它到底写了什么。
+if [ -f "${ANDROID_HOME:-}/ndk/28.0.13004108/source.properties" ]; then
+  echo "--- ndk/28.0.13004108/source.properties ---"
+  cat "$ANDROID_HOME/ndk/28.0.13004108/source.properties"
+  echo "--- end source.properties ---"
+fi
 
 retry git clone --depth 1 --branch "v$core" \
   https://github.com/SagerNet/sing-box "$work/sing-box"
