@@ -16,11 +16,11 @@ jobs:
   build:
     if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     outputs:
       core: ${{ steps.plan.outputs.core }}
       version_code: ${{ steps.plan.outputs.version_code }}
-      libbox_sha256: ${{ steps.plan.outputs.libbox_sha256 }}
+      libbox_sha256: ${{ steps.libbox.outputs.libbox_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +38,17 @@ jobs:
       - uses: android-actions/setup-android@v3
         if: steps.plan.outputs.core != ''
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.0.13004108'
+      - uses: actions/setup-go@v5
+        if: steps.plan.outputs.core != ''
+        with:
+          go-version: '1.26'
+      - name: Build libbox from the official sing-box source
+        id: libbox
+        if: steps.plan.outputs.core != ''
+        env:
+          CORE: ${{ steps.plan.outputs.core }}
+        run: bash tools/build_libbox.sh "$CORE"
       - uses: gradle/actions/setup-gradle@v4
         if: steps.plan.outputs.core != ''
         with:
@@ -47,7 +57,7 @@ jobs:
         if: steps.plan.outputs.core != ''
         env:
           CORE: ${{ steps.plan.outputs.core }}
-          LIBBOX_SHA256: ${{ steps.plan.outputs.libbox_sha256 }}
+          LIBBOX_SHA256: ${{ steps.libbox.outputs.libbox_sha256 }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
           APP_VERSION: ${{ steps.plan.outputs.app_version }}
         run: |
@@ -121,7 +131,7 @@ jobs:
           else
             gh release create "$tag" --draft --target "$GITHUB_SHA" \
               --title "F $app_version · sing-box $CORE" \
-              --notes "Android libbox $CORE (SHA-256: $LIBBOX_SHA256)."
+              --notes "Android libbox $CORE built in CI from the official sing-box source (SHA-256: $LIBBOX_SHA256)."
           fi
           gh release upload "$tag" release/F.apk release/f-updates.json --clobber
           gh release edit "$tag" --target "$GITHUB_SHA" --draft=false --latest
