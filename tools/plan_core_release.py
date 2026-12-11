@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Select an official stable core with a matching Android AAR."""
+"""Decide whether to publish: libbox is built in CI from the official
+sing-box source (tools/build_libbox.sh), so a new stable core no longer
+waits for a prebuilt Android AAR from singbox-android/libbox."""
 import json
 import os
 import re
@@ -9,7 +11,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 API = "https://api.github.com"
-AAR_REPO = "singbox-android/libbox"
 
 
 def get_json(url, token=None, allow_missing=False, accept=None):
@@ -43,24 +44,6 @@ def version(value):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
         raise ValueError(f"Invalid stable version: {value!r}")
     return tuple(map(int, value.split(".")))
-
-
-def libbox_digest(core, settings, token):
-    if core == settings["fCoreVersion"]:
-        return settings["fLibboxSha256"]
-    aar_release = get_json(f"{API}/repos/{AAR_REPO}/releases/tags/{core}", token, allow_missing=True)
-    if not aar_release or aar_release["draft"] or aar_release["prerelease"]:
-        print(f"Waiting for stable Android libbox {core}")
-        return None
-    asset = next((a for a in aar_release["assets"]
-                  if a["name"] == "libbox.aar" and a["state"] == "uploaded"), None)
-    if not asset:
-        print(f"Waiting for the Android libbox {core} AAR")
-        return None
-    checksum = re.fullmatch(r"sha256:([0-9a-f]{64})", asset.get("digest") or "")
-    if not checksum:
-        raise ValueError("Android libbox asset is missing a SHA-256 digest")
-    return checksum[1]
 
 
 def plan(repo, token, settings, head_sha):
@@ -111,15 +94,14 @@ def plan(repo, token, settings, head_sha):
             print(f"Published release is from {published_commit[:7]}; HEAD is {head_sha[:7]}; app_changed={app_changed}")
         code = max(code, published_code)
 
-    # A newer core may not have a matching Android AAR yet. Publish an app
-    # update against the current stable core in that case.
-    for core in dict.fromkeys((latest_core, published_core or baseline)):
-        if core == published_core and not app_changed:
-            continue
-        digest = libbox_digest(core, settings, token)
-        if digest:
-            return {"core": core, "libbox_sha256": digest, "version_code": code + 1, "app_version": core}
-    return {}
+    # libbox 由 CI 从官方源码自编译（tools/build_libbox.sh），不再等上游现成
+    # AAR：有新稳定内核、或 app 代码变了，就用最新稳定内核发版。内核没变且
+    # 代码没变才跳过。app-only 更新时 version_name 与 tag 不变，发布步骤用
+    # --clobber 覆盖资产，version_code 递增保证应用内更新检查能发现。
+    if latest_core == published_core and not app_changed:
+        print(f"Core {latest_core} already published from this commit; nothing to do")
+        return {}
+    return {"core": latest_core, "version_code": code + 1, "app_version": latest_core}
 
 
 if __name__ == "__main__":

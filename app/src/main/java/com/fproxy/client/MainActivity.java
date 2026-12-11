@@ -23,6 +23,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     private final ExecutorService pollExecutor = Executors.newSingleThreadExecutor();
 
     private TextView detail;
+    private ProgressBar updateProgress;
     private LinearLayout autoCard;
     private TextView autoSubView;
     private TextView autoTitleView;
@@ -352,6 +354,16 @@ public class MainActivity extends Activity {
         detail.setTextIsSelectable(true);
         header.addView(detail);
 
+        // 更新进度条：平时隐藏，“更新全部”和下载 F.apk 时显示百分比进度，
+        // 不再长时间没变化像假死一样。
+        updateProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgress.setMax(100);
+        updateProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6f));
+        progressLp.topMargin = dp(6f);
+        header.addView(updateProgress, progressLp);
+
         gap(header, 8);
         toggle = button("连接所选节点", true);
         refresh = button("更新全部", false);
@@ -602,8 +614,12 @@ public class MainActivity extends Activity {
             return;
         }
         background("下载并验证更新包", () -> {
-            UpdateManager.downloadAndInstall(this, release, step -> runOnUiThread(() -> detail.setText(step)));
-            return "已打开系统安装器";
+            try {
+                UpdateManager.downloadAndInstall(this, release, uiProgress());
+                return "已打开系统安装器";
+            } finally {
+                runOnUiThread(this::hideProgress);
+            }
         });
     }
 
@@ -918,8 +934,26 @@ public class MainActivity extends Activity {
                 .setTitle("导入节点")
                 .setView(input)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> background("正在导入", () ->
-                        "已新增 " + store.importManual(input.getText().toString()) + " 个节点"))
+                .setPositiveButton("导入", (d, w) -> background("正在导入", () -> {
+                    NodeStore.ImportResult res = store.importManual(input.getText().toString());
+                    StringBuilder sb = new StringBuilder();
+                    if (res.added > 0) {
+                        sb.append("已新增 ").append(res.added).append(" 个节点");
+                    } else {
+                        sb.append("没有新增节点（可能已经导入过了）");
+                    }
+                    if (!res.failures.isEmpty()) {
+                        sb.append("\n跳过 ").append(res.failures.size()).append(" 行：");
+                        int shown = Math.min(res.failures.size(), 5);
+                        for (int i = 0; i < shown; i++) {
+                            sb.append("\n").append(res.failures.get(i));
+                        }
+                        if (res.failures.size() > shown) {
+                            sb.append("\n……等共 ").append(res.failures.size()).append(" 行");
+                        }
+                    }
+                    return sb.toString();
+                }))
                 .show();
     }
 
@@ -962,21 +996,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 把 UpdateManager 的步骤/百分比进度同步到 detail 文字和进度条。 */
+    private UpdateManager.Progress uiProgress() {
+        return new UpdateManager.Progress() {
+            @Override
+            public void step(String message) {
+                runOnUiThread(() -> detail.setText(message));
+            }
+
+            @Override
+            public void fraction(String message, int percent) {
+                runOnUiThread(() -> {
+                    if (!message.isEmpty()) {
+                        detail.setText(message);
+                    }
+                    updateProgress.setVisibility(View.VISIBLE);
+                    if (percent < 0) {
+                        updateProgress.setIndeterminate(true);
+                    } else {
+                        updateProgress.setIndeterminate(false);
+                        updateProgress.setProgress(percent);
+                    }
+                });
+            }
+        };
+    }
+
+    private void hideProgress() {
+        updateProgress.setVisibility(View.GONE);
+        updateProgress.setIndeterminate(false);
+        updateProgress.setProgress(0);
+    }
+
     private void updateAll() {
         if (!busy.compareAndSet(false, true)) {
             return;
         }
         refresh.setEnabled(false);
         detail.setText("正在更新订阅、Geo 及检查正式版内核…");
+        updateProgress.setVisibility(View.VISIBLE);
+        updateProgress.setIndeterminate(true);
         ioExecutor.execute(() -> {
             try {
-                UpdateManager.Result res = UpdateManager.updateAll(
-                        this,
-                        store,
-                        step -> runOnUiThread(() -> detail.setText(step))
-                );
+                UpdateManager.Result res = UpdateManager.updateAll(this, store, uiProgress());
                 runOnUiThread(() -> {
                     busy.set(false);
+                    hideProgress();
                     if (isFinishing()) {
                         return;
                     }
@@ -996,6 +1061,7 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 runOnUiThread(() -> {
                     busy.set(false);
+                    hideProgress();
                     refresh.setEnabled(true);
                     operationError("更新", t);
                 });

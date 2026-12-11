@@ -16,6 +16,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -34,6 +35,36 @@ public final class UpdateManager {
 
     public interface Progress {
         void step(String message);
+
+        /** 带百分比的进度；percent 为 -1 表示总量未知（不确定进度）。 */
+        default void fraction(String message, int percent) {
+            step(message);
+        }
+    }
+
+    /** “更新全部”的步骤进度：按总步数把每一步换算成百分比。 */
+    private static final class StepProgress {
+        private final Progress progress;
+        private final int total;
+        private int done;
+
+        StepProgress(Progress progress, int total) {
+            this.progress = progress;
+            this.total = Math.max(total, 1);
+        }
+
+        void next(String message) {
+            progress.fraction(message, done * 100 / total);
+            done++;
+        }
+
+        void finish() {
+            progress.fraction("", 100);
+        }
+    }
+
+    private static String mb(long bytes) {
+        return String.format(Locale.US, "%.1f", bytes / 1048576.0);
     }
 
     public static class Result {
@@ -85,11 +116,26 @@ public final class UpdateManager {
         if (!apkUrl.startsWith("https://")) {
             throw new SecurityException("安装包必须是 HTTPS");
         }
-        progress.step("下载新版本 F 安装包");
+        progress.fraction("下载新版本 F 安装包", 0);
         File dir = new File(context.getCacheDir(), "updates");
         dir.mkdirs();
         File apkFile = new File(dir, "F-update.apk");
-        NetFetch.downloadTo(apkUrl, apkFile, 160000000L, release.getString("sha256"));
+        // 下载上限放宽到 220 MB：自编译内核后 APK 约 155 MB，旧上限 160 MB 余量太小。
+        int[] lastPercent = {-1};
+        NetFetch.downloadTo(apkUrl, apkFile, 220000000L, release.getString("sha256"),
+                (downloaded, total) -> {
+                    if (total > 0) {
+                        int percent = (int) (downloaded * 100 / total);
+                        if (percent != lastPercent[0]) {
+                            lastPercent[0] = percent;
+                            progress.fraction("下载新版本 F 安装包：" + percent + "%（"
+                                    + mb(downloaded) + " / " + mb(total) + " MB）", percent);
+                        }
+                    } else {
+                        progress.fraction("下载新版本 F 安装包：已下载 " + mb(downloaded) + " MB", -1);
+                    }
+                });
+        progress.fraction("验证安装包签名与版本", 100);
 
         PackageManager pm = context.getPackageManager();
         int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -178,14 +224,23 @@ public final class UpdateManager {
 
     public static Result updateAll(Context context, NodeStore store, Progress progress) {
         Result result = new Result();
+        JSONArray subs = null;
         try {
-            JSONArray subs = store.subscriptions();
+            subs = store.subscriptions();
+        } catch (Exception e) {
+            result.report.add("读取订阅失败：" + safe(e));
+        }
+        // 总步数 = 订阅数 + Geo 规则 + 应用清单 + 内核检查 + F 更新检查，
+        // 进度条按步推进，不再只有一行文字看不出动静。
+        StepProgress steps = new StepProgress(progress,
+                (subs == null ? 0 : subs.length()) + RULE_NAMES.length + 3);
+        if (subs != null) {
             int ok = 0;
             int fail = 0;
             for (int i = 0; i < subs.length(); i++) {
-                JSONObject sub = subs.getJSONObject(i);
-                String name = sub.optString("name", "订阅");
-                progress.step("更新订阅：" + name);
+                JSONObject sub = subs.optJSONObject(i);
+                String name = sub == null ? "订阅" : sub.optString("name", "订阅");
+                steps.next("更新订阅：" + name);
                 try {
                     String id = sub.getString("id");
                     String body = NetFetch.text(sub.getString("url"), 2000000);
@@ -197,8 +252,6 @@ public final class UpdateManager {
                 }
             }
             result.report.add("订阅：成功 " + ok + "，失败 " + fail);
-        } catch (Exception e) {
-            result.report.add("读取订阅失败：" + safe(e));
         }
 
         File rulesDir = new File(context.getFilesDir(), "rules");
@@ -206,7 +259,7 @@ public final class UpdateManager {
         int geoOk = 0;
         for (int i = 0; i < RULE_NAMES.length; i++) {
             String ruleName = RULE_NAMES[i];
-            progress.step("更新 Geo 规则：" + ruleName);
+            steps.next("更新 Geo 规则：" + ruleName);
             try {
                 byte[] bytes = NetFetch.bytes(RULE_URLS[i], 10000000);
                 if (bytes.length < 1024 || bytes[0] != 'S' || bytes[1] != 'R' || bytes[2] != 'S') {
@@ -232,7 +285,7 @@ public final class UpdateManager {
         }
         result.report.add("Geo .srs：成功 " + geoOk + "/" + RULE_NAMES.length);
 
-        progress.step("更新中国大陆应用包名清单");
+        steps.next("更新中国大陆应用包名清单");
         try {
             int count = AppDirectPolicy.update(context);
             result.report.add("国内应用清单：已更新 " + count + " 条，重连后应用");
@@ -241,13 +294,13 @@ public final class UpdateManager {
         }
         result.report.add("大陆 IP 与应用直连规则在下次连接时生效；浏览器不整应用直连。");
 
-        progress.step("检查 sing-box 官方稳定版");
+        steps.next("检查 sing-box 官方稳定版");
         try {
             String latest = latestOfficialStable();
             result.officialStableVersion = latest;
             result.report.add("官方稳定内核：v" + latest + "（当前 v" + BuildConfig.CORE_VERSION + "）");
             String source = updateSource(context);
-            progress.step("检查 F 应用更新");
+            steps.next("检查 F 应用更新");
             try {
                 JSONObject manifest = new JSONObject(NetFetch.text(source, 80000));
                 if (canInstallRelease(manifest, result.officialStableVersion,
@@ -263,6 +316,7 @@ public final class UpdateManager {
         } catch (Exception e) {
             result.report.add("检查内核版本失败：" + safe(e));
         }
+        steps.finish();
         return result;
     }
 

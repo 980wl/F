@@ -218,6 +218,43 @@ public class ConfigTest {
   assertEquals("conservative", node.getString("bbr_profile"));
  }
 
+ @Test public void importSkipsBadLinesAndReportsThem() throws Exception {
+  NodeParser.ParseResult res = NodeParser.parseDocumentDetailed(
+      "香港节点\n"
+          + "vless://00000000-0000-0000-0000-000000000001@example.com:443?security=tls#香港 01\n"
+          + "节点：hy2://pass@127.0.0.1:443#日本\n"
+          + "https://example.com/subscribe?token=abc\n"
+          + "trojan://pw@example.org:443#美国");
+  assertEquals(3, res.nodes.size());
+  assertEquals("香港 01", res.nodes.get(0).getString("tag"));
+  assertEquals("日本", res.nodes.get(1).getString("tag"));
+  assertEquals("美国", res.nodes.get(2).getString("tag"));
+  assertEquals(2, res.failures.size());
+  assertTrue(res.failures.get(0).startsWith("第 1 行"));
+  assertTrue(res.failures.get(1).startsWith("第 4 行"));
+  assertTrue(res.failures.get(1).contains("添加订阅"));
+ }
+
+ @Test public void importAllBadKeepsSpecificError() {
+  try {
+   NodeParser.parseDocument("https://example.com/sub");
+   fail("expected IllegalArgumentException");
+  } catch (IllegalArgumentException e) {
+   assertTrue(e.getMessage().contains("添加订阅"));
+  } catch (Exception e) {
+   fail("unexpected exception: " + e);
+  }
+ }
+
+ @Test public void importExtractsTwoLinksFromOneLine() throws Exception {
+  NodeParser.ParseResult res = NodeParser.parseDocumentDetailed(
+      "hy2://pass@127.0.0.1:443#甲 trojan://pw@example.org:443#乙");
+  assertEquals(2, res.nodes.size());
+  assertEquals("甲", res.nodes.get(0).getString("tag"));
+  assertEquals("乙", res.nodes.get(1).getString("tag"));
+  assertTrue(res.failures.isEmpty());
+ }
+
  @Test public void preservesExplicitGeckoPacketSizesFromClash() throws Exception {
   JSONObject node = NodeParser.parseDocument("""
       proxies:

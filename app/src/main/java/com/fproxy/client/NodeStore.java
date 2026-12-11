@@ -155,15 +155,32 @@ public class NodeStore {
                 .toString(2);
     }
 
-    public synchronized int importManual(String raw) throws Exception {
-        List<JSONObject> parsed = NodeParser.parseDocument(raw);
+    /** 手动导入结果：实际新增数 + 跳过的坏行（"第 N 行：…"）。 */
+    public static final class ImportResult {
+        public final int added;
+        public final List<String> failures;
+
+        ImportResult(int added, List<String> failures) {
+            this.added = added;
+            this.failures = failures;
+        }
+    }
+
+    public synchronized ImportResult importManual(String raw) throws Exception {
+        NodeParser.ParseResult parsed = NodeParser.parseDocumentDetailed(raw);
+        if (parsed.nodes.isEmpty()) {
+            // 全部失败：保留第一行的具体原因，不吞成一句笼统的失败。
+            throw new IllegalArgumentException(parsed.failures.isEmpty()
+                    ? "没有可导入的有效节点（支持 hy2/tuic/vless/vmess/trojan/ss）"
+                    : parsed.failures.get(0));
+        }
         JSONArray nodes = data.getJSONArray("nodes");
         Set<String> existing = new HashSet<>();
         for (int i = 0; i < nodes.length(); i++) {
             existing.add(nodes.getJSONObject(i).getString("id"));
         }
         int added = 0;
-        for (JSONObject cfg : parsed) {
+        for (JSONObject cfg : parsed.nodes) {
             String id = "manual:" + NodeParser.fingerprint(cfg);
             if (existing.add(id)) {
                 nodes.put(new JSONObject()
@@ -177,7 +194,7 @@ public class NodeStore {
             data.put("selected", nodes.getJSONObject(0).getString("id"));
         }
         save();
-        return added;
+        return new ImportResult(added, parsed.failures);
     }
 
     public synchronized JSONArray nodes() throws Exception {

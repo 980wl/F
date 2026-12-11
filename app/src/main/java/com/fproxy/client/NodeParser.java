@@ -21,6 +21,16 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 public final class NodeParser {
     public static final int MAX_NODES = 2000;
 
+    private static final String[] LINK_SCHEMES = {
+            "hysteria2://", "hy2://", "tuic://", "vless://", "vmess://", "trojan://", "ss://"
+    };
+
+    /** 逐行解析结果：能导入的节点 + 每行失败的原因（"第 N 行：…"）。 */
+    public static final class ParseResult {
+        public final List<JSONObject> nodes = new ArrayList<>();
+        public final List<String> failures = new ArrayList<>();
+    }
+
     private NodeParser() {
     }
 
@@ -307,8 +317,23 @@ public final class NodeParser {
         }
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * 解析节点文档（链接列表 / sing-box JSON / Clash / base64 订阅）。
+     * 链接列表逐行处理：一行坏不再整批失败；全部失败时抛第一行的具体原因。
+     */
     public static List<JSONObject> parseDocument(String raw) throws Exception {
+        ParseResult result = parseDocumentDetailed(raw);
+        if (!result.nodes.isEmpty()) {
+            return result.nodes;
+        }
+        if (!result.failures.isEmpty()) {
+            throw new IllegalArgumentException(result.failures.get(0));
+        }
+        throw new IllegalArgumentException("没有可导入的有效节点（支持 hy2/tuic/vless/vmess/trojan/ss）");
+    }
+
+    @SuppressWarnings("unchecked")
+    public static ParseResult parseDocumentDetailed(String raw) throws Exception {
         String text = raw.trim();
         if (text.length() > 2000000) {
             throw new IllegalArgumentException("订阅内容超过 2 MB");
@@ -324,13 +349,17 @@ public final class NodeParser {
                     arr = obj.optJSONArray("nodes");
                 }
                 if (arr != null) {
-                    return parseJsonArray(arr);
+                    ParseResult result = new ParseResult();
+                    result.nodes.addAll(parseJsonArray(arr));
+                    return result;
                 }
             } catch (Exception ignored) {
             }
         }
         if (text.startsWith("[")) {
-            return parseJsonArray(new JSONArray(text));
+            ParseResult result = new ParseResult();
+            result.nodes.addAll(parseJsonArray(new JSONArray(text)));
+            return result;
         }
         if (text.contains("proxies:")
                 && (text.startsWith("proxies:") || text.startsWith("mixed-port:") || text.contains("\nproxies:"))) {
@@ -342,20 +371,20 @@ public final class NodeParser {
             if (loaded instanceof Map) {
                 Object proxies = ((Map<?, ?>) loaded).get("proxies");
                 if (proxies instanceof List) {
-                    List<JSONObject> list = new ArrayList<>();
+                    ParseResult result = new ParseResult();
                     for (Object item : (List<?>) proxies) {
                         if (item instanceof Map) {
                             JSONObject node = fromClash((Map<String, Object>) item);
                             if (node != null) {
-                                list.add(node);
+                                result.nodes.add(node);
                             }
                         }
-                        if (list.size() >= MAX_NODES) {
+                        if (result.nodes.size() >= MAX_NODES) {
                             break;
                         }
                     }
-                    if (!list.isEmpty()) {
-                        return list;
+                    if (!result.nodes.isEmpty()) {
+                        return result;
                     }
                 }
             }
@@ -365,26 +394,104 @@ public final class NodeParser {
             try {
                 String decoded = new String(decode64(text.replaceAll("\\s+", "")), StandardCharsets.UTF_8);
                 if (decoded.contains("://") || decoded.startsWith("{")) {
-                    return parseDocument(decoded);
+                    return parseDocumentDetailed(decoded);
                 }
             } catch (Exception ignored) {
             }
         }
-        List<JSONObject> list = new ArrayList<>();
-        for (String line : text.split("\\r?\\n")) {
-            line = line.trim();
+        // 链接列表：逐行抠出链接逐个解析，好行照常导入，坏行记录行号和原因。
+        ParseResult result = new ParseResult();
+        String[] lines = text.split("\\r?\\n");
+        for (int i = 0; i < lines.length && result.nodes.size() < MAX_NODES; i++) {
+            String line = lines[i].trim();
             if (line.isEmpty() || line.startsWith("#")) {
                 continue;
             }
-            list.add(fromUri(line));
-            if (list.size() >= MAX_NODES) {
-                break;
+            List<String> links = extractLinks(line);
+            if (links.isEmpty()) {
+                result.failures.add("第 " + (i + 1) + " 行：" + noLinkReason(line));
+                continue;
+            }
+            for (String link : links) {
+                try {
+                    result.nodes.add(fromUri(link));
+                } catch (Exception e) {
+                    result.failures.add("第 " + (i + 1) + " 行：" + reason(e));
+                }
+                if (result.nodes.size() >= MAX_NODES) {
+                    break;
+                }
             }
         }
-        if (!list.isEmpty()) {
-            return list;
+        return result;
+    }
+
+    /**
+     * 从一行粘贴文本里抠出节点链接：容忍"节点：vless://…"这类前缀、一行多个
+     * 链接、尾随的逗号/引号/括号；名字里的空格（如 #香港 01）转成 %20，
+     * 免得 URI 解析整行失败（名字在 decode 时还原）。
+     */
+    private static List<String> extractLinks(String line) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        List<Integer> starts = new ArrayList<>();
+        for (int i = 0; i < line.length(); i++) {
+            for (String scheme : LINK_SCHEMES) {
+                if (lower.startsWith(scheme, i)) {
+                    starts.add(i);
+                    i += scheme.length() - 1;
+                    break;
+                }
+            }
         }
-        throw new IllegalArgumentException("没有可导入的有效节点（支持 hy2/tuic/vless/vmess/trojan/ss）");
+        List<String> links = new ArrayList<>();
+        for (int s = 0; s < starts.size(); s++) {
+            int from = starts.get(s);
+            int to = s + 1 < starts.size() ? starts.get(s + 1) : line.length();
+            String candidate = line.substring(from, to).trim();
+            while (!candidate.isEmpty()
+                    && ",;\"'）)】]》>，。；".indexOf(candidate.charAt(candidate.length() - 1)) >= 0) {
+                candidate = candidate.substring(0, candidate.length() - 1).trim();
+            }
+            if (!candidate.isEmpty()) {
+                links.add(encodeFragmentSpaces(candidate));
+            }
+        }
+        return links;
+    }
+
+    private static String encodeFragmentSpaces(String link) {
+        int hash = link.indexOf('#');
+        if (hash < 0) {
+            // 没有名字段时链接在第一个空格处结束，后面多半是说明文字。
+            int space = link.indexOf(' ');
+            return space < 0 ? link : link.substring(0, space);
+        }
+        return link.substring(0, hash + 1) + link.substring(hash + 1).replace(" ", "%20");
+    }
+
+    private static String noLinkReason(String line) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return "这是订阅地址，请用「添加订阅」导入";
+        }
+        int schemeEnd = lower.indexOf("://");
+        if (schemeEnd > 0) {
+            return "尚不支持此节点链接协议: " + lower.substring(0, schemeEnd);
+        }
+        return "没有找到节点链接";
+    }
+
+    private static String reason(Exception e) {
+        String msg = e.getMessage();
+        if (msg != null && !msg.trim().isEmpty()) {
+            for (int i = 0; i < msg.length(); i++) {
+                char c = msg.charAt(i);
+                if (c >= '\u4e00' && c <= '\u9fff') {
+                    return msg.trim();
+                }
+            }
+        }
+        return "链接格式有误，无法解析";
     }
 
     private static List<JSONObject> parseJsonArray(JSONArray arr) throws Exception {
@@ -483,28 +590,40 @@ public final class NodeParser {
     }
 
     private static JSONObject vmess(String uriStr) throws Exception {
-        JSONObject v = new JSONObject(new String(decode64(uriStr.substring(8)), StandardCharsets.UTF_8));
-        String server = v.getString("add");
-        int port = Integer.parseInt(String.valueOf(v.get("port")));
-        JSONObject out = new JSONObject()
-                .put("type", "vmess")
-                .put("tag", v.optString("ps", server))
-                .put("server", server)
-                .put("server_port", port)
-                .put("uuid", v.getString("id"))
-                .put("security", v.optString("scy", "auto"))
-                .put("alter_id", Integer.parseInt(v.optString("aid", "0")));
-        if ("tls".equals(v.optString("tls"))) {
-            out.put("tls", new JSONObject()
-                    .put("enabled", true)
-                    .put("server_name", v.optString("sni", server)));
+        String body = uriStr.substring(8);
+        // 尾随的 #名字 不是 base64 内容，先去掉再解码。
+        int hash = body.indexOf('#');
+        if (hash >= 0) {
+            body = body.substring(0, hash);
         }
-        if ("ws".equals(v.optString("net"))) {
-            out.put("transport", new JSONObject()
-                    .put("type", "ws")
-                    .put("path", v.optString("path", "/"))
-                    .put("headers", new JSONObject().put("Host", v.optString("host", server))));
+        try {
+            JSONObject v = new JSONObject(new String(decode64(body), StandardCharsets.UTF_8));
+            String server = v.getString("add");
+            int port = Integer.parseInt(String.valueOf(v.get("port")));
+            JSONObject out = new JSONObject()
+                    .put("type", "vmess")
+                    .put("tag", v.optString("ps", server))
+                    .put("server", server)
+                    .put("server_port", port)
+                    .put("uuid", v.getString("id"))
+                    .put("security", v.optString("scy", "auto"))
+                    .put("alter_id", Integer.parseInt(v.optString("aid", "0")));
+            if ("tls".equals(v.optString("tls"))) {
+                out.put("tls", new JSONObject()
+                        .put("enabled", true)
+                        .put("server_name", v.optString("sni", server)));
+            }
+            if ("ws".equals(v.optString("net"))) {
+                out.put("transport", new JSONObject()
+                        .put("type", "ws")
+                        .put("path", v.optString("path", "/"))
+                        .put("headers", new JSONObject().put("Host", v.optString("host", server))));
+            }
+            return out;
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("VMess 链接内容无法解析或缺少必要字段");
         }
-        return out;
     }
 }

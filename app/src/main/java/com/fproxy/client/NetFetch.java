@@ -16,6 +16,11 @@ public final class NetFetch {
     private static final String DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
+    /** 下载进度回调；total 为 -1 时表示服务器没给总长度。 */
+    public interface DownloadProgress {
+        void onProgress(long downloaded, long total);
+    }
+
     private NetFetch() {
     }
 
@@ -76,6 +81,11 @@ public final class NetFetch {
     }
 
     public static void downloadTo(String urlStr, File target, long maxBytes, String expectedSha256) throws Exception {
+        downloadTo(urlStr, target, maxBytes, expectedSha256, null);
+    }
+
+    public static void downloadTo(String urlStr, File target, long maxBytes, String expectedSha256,
+                                  DownloadProgress progress) throws Exception {
         URL url = new URL(urlStr);
         if (!"https".equalsIgnoreCase(url.getProtocol())) {
             throw new SecurityException("仅允许 HTTPS APK");
@@ -111,7 +121,8 @@ public final class NetFetch {
                         throw new IOException("APK 下载 HTTP " + code);
                     }
 
-                    if (conn.getContentLengthLong() > maxBytes) {
+                    long contentLength = conn.getContentLengthLong();
+                    if (contentLength > maxBytes) {
                         throw new IOException("APK 文件过大");
                     }
 
@@ -128,6 +139,9 @@ public final class NetFetch {
                             }
                             out.write(buffer, 0, read);
                             digest.update(buffer, 0, read);
+                            if (progress != null) {
+                                progress.onProgress(total, contentLength);
+                            }
                         }
                         out.flush();
                         out.getFD().sync();
