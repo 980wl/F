@@ -400,6 +400,13 @@ public class PlatformBridge implements PlatformInterface {
         return false;
     }
 
+    // sing-box 1.14.9 起 PlatformInterface 新增此方法；F 是侧载安装，
+    // 不经过应用商店，如实返回 false。
+    @Override
+    public boolean underAppStore() {
+        return false;
+    }
+
     @Override
     public boolean usePlatformAutoDetectInterfaceControl() {
         return true;
