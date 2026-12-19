@@ -334,18 +334,6 @@ public class MainActivity extends Activity {
         LinearLayout header = vertical();
         header.setPadding(dp(3f), dp(18f), dp(3f), dp(8f));
 
-        LinearLayout titleRow = row();
-        TextView appTitle = text("F.apk", 25, DARK);
-        appTitle.setTypeface(null, Typeface.BOLD);
-        titleRow.addView(appTitle);
-
-        TextView subTitle = text("大陆直连 / 境外代理 · 内核 " + BuildConfig.CORE_VERSION + " · v" + BuildConfig.VERSION_NAME, 12, MUTED);
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        subParams.leftMargin = dp(9f);
-        titleRow.addView(subTitle, subParams);
-        header.addView(titleRow);
-
-        gap(header, 14);
         status = text("未连接", 23, DARK);
         status.setTypeface(null, Typeface.BOLD);
         header.addView(status);
