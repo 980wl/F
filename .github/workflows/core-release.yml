@@ -126,9 +126,10 @@ jobs:
             --apk-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/F.apk" \
             --core-version "$CORE" --version-code "$VERSION_CODE" \
             --version "$app_version" --output release/f-updates.json
-          if gh release view "$tag" --json isDraft --jq .isDraft > release/draft.txt; then
-            [[ "$(cat release/draft.txt)" == true ]]
-          else
+          # 同内核的 app 更新复用同一 tag，Release 可能已发布：存在就直接覆盖
+          # 资产（upload --clobber），不存在才建草稿。旧逻辑要求已存在的          
+          # Release 必须是草稿，已发布的会静默 exit 1（2026-12-18 实测）。          
+          if ! gh release view "$tag" --json isDraft --jq .isDraft > release/draft.txt; then
             gh release create "$tag" --draft --target "$GITHUB_SHA" \
               --title "F $app_version · sing-box $CORE" \
               --notes "Android libbox $CORE built in CI from the official sing-box source (SHA-256: $LIBBOX_SHA256)."
